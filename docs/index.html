@@ -5735,6 +5735,7 @@ function sameItemCode(row, code) {
     row?.supplier_code,
     row?.code,
     row?.barcode,
+    row?.internal_code,
   ];
   const needle = fmt(code || "").toLowerCase();
   const normalizedNeedle = normalizeItemCode(code);
@@ -5759,12 +5760,38 @@ function productImageOf(row) {
   return null;
 }
 
+function isAdminLiveImage(image) {
+  return image?.source === "admin_live" || fmt(image?.url).startsWith("/admin-live-images/");
+}
+
+function adminLiveProductImageOf(row) {
+  if (!row) return null;
+  if (isAdminLiveImage(row.image)) return row.image;
+  if (Array.isArray(row.images)) return row.images.find((image) => image?.url && isAdminLiveImage(image)) || null;
+  return null;
+}
+
 function firstProductImage(...rows) {
-  for (const row of rows.flat()) {
+  const flatRows = rows.flat();
+  for (const row of flatRows) {
+    const image = adminLiveProductImageOf(row);
+    if (image) return image;
+  }
+  for (const row of flatRows) {
     const image = productImageOf(row);
     if (image) return image;
   }
   return null;
+}
+
+function liveItemForRow(row, liveItems = []) {
+  if (!row || !Array.isArray(liveItems)) return null;
+  const candidates = [row.item_code, row.supplier_code, row.code, row.barcode, row.internal_code].filter(Boolean);
+  return liveItems.find((liveItem) => candidates.some((code) => sameItemCode(liveItem, code))) || null;
+}
+
+function preferredProductImageForRow(row, liveItems = []) {
+  return firstProductImage(liveItemForRow(row, liveItems), row);
 }
 
 function productImageHtml(rowOrImage, className = "productThumb") {
@@ -6301,7 +6328,7 @@ function renderQueryFeedback(data) {
   const latestCargo = allCargo[0] || null;
   const totalMatches = order.length + annual.length + allCargo.length + liveItems.length;
   const primaryEnglishName = preferredEnglishName(primary, annual, order, primary.product_name_or_code || data.needle);
-  const primaryImage = firstProductImage(primary, latestCargo, order, annual, allCargo, liveItems);
+  const primaryImage = firstProductImage(liveItems, primary, latestCargo, order, annual, allCargo);
 
   if (!totalMatches) {
     return `<div class="feedbackEmpty">${escapeHtml(t("noRecord", data.needle || ""))}</div>`;
@@ -6327,7 +6354,7 @@ function renderQueryFeedback(data) {
         const cargoMatches = allCargo.filter((item) => sameItemCode(item, code));
         const cargoMatch = cargoMatches[0];
         const annualDisplayName = preferredEnglishName(row, annual, order, cargoMatch?.english_name || cargoMatch?.product_name_or_code || row.itemname);
-        const cardImage = firstProductImage(row, orderMatch, cargoMatch, cargoMatches);
+        const cardImage = firstProductImage(liveItemForRow(row, liveItems), row, orderMatch, cargoMatch, cargoMatches);
         return `
           <details class="feedbackCard annualCard compact">
             <summary>
@@ -6382,7 +6409,7 @@ function renderQueryFeedback(data) {
 
   const cargoHtml = allCargo.slice(0, 10).map((row) => `
     <div class="feedbackCard compact productCardWithImage">
-      ${productImageHtml(row)}
+      ${productImageHtml(preferredProductImageForRow(row, liveItems) || row)}
       <strong>${escapeHtml(fmt(row.shipment_date))} · ${escapeHtml(fmt(row.container_no, t("noContainer")))}</strong>
       <span>${escapeHtml(fmt(preferredEnglishName(row, annual, order) || row.product_name_or_code))}</span>
       <span>${t("qty")}: ${escapeHtml(fmtQty(row.total_qty, row.unit))}, ${t("cartonCount")}: ${escapeHtml(fmtQty(row.carton_count))}, ${t("cartonSpec")}: ${escapeHtml(fmtQty(row.qty_per_carton))}</span>
